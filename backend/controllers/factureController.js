@@ -56,6 +56,7 @@ const createFacture = async (req, res) => {
       discountType,
       discountValue,
       paymentType,
+      chequeNumber,
       advancements,
       advancement,
       preparedBy,
@@ -85,9 +86,21 @@ const createFacture = async (req, res) => {
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       console.log("❌ Validation failed: Items are required");
+      await transaction.rollback();
       return res
         .status(400)
         .json({ message: "La facture doit avoir au moins un article" });
+    }
+
+    if (
+      (paymentType || "non_paye") === "cheque" &&
+      (!chequeNumber || String(chequeNumber).trim() === "")
+    ) {
+      console.log("❌ Validation failed: Cheque number is required");
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque est requis pour un paiement par chèque",
+      });
     }
 
     console.log("✅ All validations passed");
@@ -216,6 +229,10 @@ const createFacture = async (req, res) => {
       discountType: discountType || "fixed",
       discountValue: discountValue || 0,
       paymentType: paymentType || "non_paye",
+      chequeNumber:
+        (paymentType || "non_paye") === "cheque"
+          ? String(chequeNumber).trim()
+          : null,
       tvaRate: calculatedTvaRate,
       tvaAmount: calculatedTvaAmount,
       includeTvaInPrice:
@@ -832,6 +849,7 @@ const updateFacture = async (req, res) => {
       discountType,
       discountValue,
       paymentType,
+      chequeNumber,
       tvaRate,
       tvaAmount,
       includeTvaInPrice,
@@ -867,7 +885,11 @@ const updateFacture = async (req, res) => {
       calculatedSubTotal - calculatedDiscount,
     );
 
-    const calculatedTvaRate = tvaRate || 20;
+    const parsedTvaRate = Number(tvaRate);
+    const calculatedTvaRate =
+      tvaRate !== undefined && tvaRate !== null && Number.isFinite(parsedTvaRate)
+        ? parsedTvaRate
+        : 20;
     const calculatedTvaAmount = (calculatedTotalHT * calculatedTvaRate) / 100;
 
     const calculatedTotalTTC =
@@ -884,6 +906,20 @@ const updateFacture = async (req, res) => {
       calculatedTotalTTC - totalAdvancement,
     );
 
+    const effectivePaymentType = paymentType || facture.paymentType;
+    const effectiveChequeNumber =
+      chequeNumber !== undefined ? chequeNumber : facture.chequeNumber;
+
+    if (
+      effectivePaymentType === "cheque" &&
+      (!effectiveChequeNumber || String(effectiveChequeNumber).trim() === "")
+    ) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque est requis pour un paiement par chèque",
+      });
+    }
+
     // Build update object
     const updateFields = {
       customerName: customerName || facture.customerName,
@@ -895,7 +931,11 @@ const updateFacture = async (req, res) => {
       discountType: discountType || facture.discountType,
       discountValue:
         discountValue !== undefined ? discountValue : facture.discountValue,
-      paymentType: paymentType || facture.paymentType,
+      paymentType: effectivePaymentType,
+      chequeNumber:
+        effectivePaymentType === "cheque"
+          ? String(effectiveChequeNumber).trim()
+          : null,
       tvaRate: calculatedTvaRate,
       tvaAmount: calculatedTvaAmount,
       includeTvaInPrice:

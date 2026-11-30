@@ -120,7 +120,122 @@ app.use((req, res) => {
     await db.sequelize.authenticate();
     console.log("DB connected");
 
+    // 🔥 ADD THIS LINE to create tables
+    await db.sequelize.sync();
     console.log("Database models synchronized");
+
+    // Existing DBs may still have INT/DECIMAL qty columns; sync() does not alter them
+    try {
+      await db.sequelize.query(
+        "ALTER TABLE bon_livraison_produits MODIFY COLUMN quantite FLOAT NOT NULL DEFAULT 1",
+      );
+      await db.sequelize.query(
+        "ALTER TABLE bon_livraison_produits MODIFY COLUMN delivered_quantity FLOAT DEFAULT 0",
+      );
+      console.log("bon_livraison_produits quantity columns set to FLOAT");
+    } catch (alterErr) {
+      console.warn(
+        "Could not alter bon_livraison_produits quantity columns:",
+        alterErr.message,
+      );
+    }
+
+    // sync() does not alter existing invoice quantity columns
+    try {
+      await db.sequelize.query(
+        "ALTER TABLE facture_produits MODIFY COLUMN quantite DECIMAL(10, 4) NOT NULL DEFAULT 1",
+      );
+      console.log("facture_produits quantity column set to DECIMAL(10, 4)");
+    } catch (alterErr) {
+      console.warn(
+        "Could not alter facture_produits quantity column:",
+        alterErr.message,
+      );
+    }
+
+    // Ensure factures.cheque_number column exists on existing DBs
+    try {
+      const [cols] = await db.sequelize.query(
+        "SHOW COLUMNS FROM factures LIKE 'cheque_number'",
+      );
+      if (cols.length === 0) {
+        await db.sequelize.query(
+          "ALTER TABLE factures ADD COLUMN cheque_number VARCHAR(100) NULL AFTER payment_type",
+        );
+        console.log("factures.cheque_number column added");
+      }
+      await db.sequelize.query(
+        "ALTER TABLE factures MODIFY COLUMN payment_type ENUM('espece','cheque','virement','carte','effet','multiple','non_paye') NOT NULL DEFAULT 'non_paye'",
+      );
+      await db.sequelize.query(
+        `ALTER TABLE ${db.Advancement.getTableName()} MODIFY COLUMN paymentMethod ENUM('espece','cheque','virement','carte','effet') NOT NULL DEFAULT 'espece'`,
+      );
+    } catch (alterErr) {
+      console.warn(
+        "Could not ensure factures.cheque_number column:",
+        alterErr.message,
+      );
+    }
+
+    // Ensure purchase invoices can store cheque numbers on existing databases
+    try {
+      const [cols] = await db.sequelize.query(
+        "SHOW COLUMNS FROM factures_achat LIKE 'cheque_number'",
+      );
+      if (cols.length === 0) {
+        await db.sequelize.query(
+          "ALTER TABLE factures_achat ADD COLUMN cheque_number VARCHAR(100) NULL AFTER payment_type",
+        );
+        console.log("factures_achat.cheque_number column added");
+      }
+    } catch (alterErr) {
+      console.warn(
+        "Could not ensure factures_achat.cheque_number column:",
+        alterErr.message,
+      );
+    }
+
+    // Ensure facture_produits precision columns
+    try {
+      await db.sequelize.query(
+        "ALTER TABLE facture_produits MODIFY COLUMN quantite DECIMAL(14,6) NOT NULL DEFAULT 1",
+      );
+      await db.sequelize.query(
+        "ALTER TABLE facture_produits MODIFY COLUMN prix_unitaire DECIMAL(14,6) NOT NULL",
+      );
+      await db.sequelize.query(
+        "ALTER TABLE facture_produits MODIFY COLUMN total_ligne DECIMAL(14,6) NOT NULL",
+      );
+      console.log(
+        "facture_produits precision columns updated to DECIMAL(14,6)",
+      );
+    } catch (alterErr) {
+      console.warn(
+        "Could not alter facture_produits precision columns:",
+        alterErr.message,
+      );
+    }
+
+    // Keep purchase invoice line precision aligned with the model
+    try {
+      await db.sequelize.query(
+        "ALTER TABLE facture_achat_produits MODIFY COLUMN quantite DECIMAL(14,6) NOT NULL DEFAULT 1",
+      );
+      await db.sequelize.query(
+        "ALTER TABLE facture_achat_produits MODIFY COLUMN prix_unitaire DECIMAL(14,6) NOT NULL",
+      );
+      await db.sequelize.query(
+        "ALTER TABLE facture_achat_produits MODIFY COLUMN total_ligne DECIMAL(14,6) NOT NULL",
+      );
+      console.log(
+        "facture_achat_produits precision columns updated to DECIMAL(14,6)",
+      );
+    } catch (alterErr) {
+      console.warn(
+        "Could not alter facture_achat_produits precision columns:",
+        alterErr.message,
+      );
+    }
 
     // 🔥 SEED ADMIN USER HERE
     await seedAdmin();

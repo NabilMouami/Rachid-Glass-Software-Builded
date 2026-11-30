@@ -124,6 +124,11 @@ FactureAchat.init(
       defaultValue: "non_paye",
       field: "payment_type",
     },
+    chequeNumber: {
+      type: DataTypes.STRING(100),
+      allowNull: true,
+      field: "cheque_number",
+    },
 
     // TVA specific fields
     tvaRate: {

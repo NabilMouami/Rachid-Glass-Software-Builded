@@ -10,18 +10,18 @@ const FactureAchatProduit = sequelize.define(
       autoIncrement: true,
     },
     quantite: {
-      type: DataTypes.DECIMAL(10, 2),
+      type: DataTypes.DECIMAL(14, 6),
       allowNull: false,
       defaultValue: 1,
       validate: {
         min: {
-          args: [0.01],
+          args: [0.000001],
           msg: "La quantité doit être supérieure à 0",
         },
       },
     },
     prix_unitaire: {
-      type: DataTypes.DECIMAL(10, 2),
+      type: DataTypes.DECIMAL(14, 6),
       allowNull: false,
       validate: {
         min: {
@@ -41,7 +41,7 @@ const FactureAchatProduit = sequelize.define(
       },
     },
     total_ligne: {
-      type: DataTypes.DECIMAL(10, 2),
+      type: DataTypes.DECIMAL(14, 6),
       allowNull: false,
       validate: {
         min: {

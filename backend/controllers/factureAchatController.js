@@ -5,26 +5,30 @@ const { Fornisseur, Produit } = require("../models");
 
 const generatePurchaseInvoiceNumber = async () => {
   const prefix = "FAC-A";
-  const prefixWithYear = `${prefix}`;
 
   const lastFacture = await FactureAchat.findOne({
     where: {
       invoiceNumber: {
-        [Op.like]: `${prefixWithYear}%`,
+        [Op.like]: `${prefix}%`,
       },
     },
-    order: [["createdAt", "DESC"]],
+    order: [["invoiceNumber", "DESC"]],
   });
 
   let sequence = 1;
   if (lastFacture) {
     const lastNum = lastFacture.invoiceNumber;
-    const lastSeq = parseInt(lastNum.slice(-4)) || 0;
+    const lastSeq = parseInt(lastNum.match(/-(\d+)$/)?.[1], 10) || 0;
     sequence = lastSeq + 1;
   }
 
-  // Format: FAC-A-0001 (FAC-A + tiret + séquence sur 4 chiffres)
-  return `${prefixWithYear}-${sequence.toString().padStart(4, "0")}`;
+  let candidate = `${prefix}-${sequence.toString().padStart(4, "0")}`;
+  while (await FactureAchat.findOne({ where: { invoiceNumber: candidate } })) {
+    sequence += 1;
+    candidate = `${prefix}-${sequence.toString().padStart(4, "0")}`;
+  }
+
+  return candidate;
 };
 
 const createFactureAchat = async (req, res) => {
@@ -36,6 +40,7 @@ const createFactureAchat = async (req, res) => {
   try {
     const {
       fornisseurId,
+      invoiceNumber: requestedInvoiceNumber,
       supplierName,
       supplierPhone,
       supplierEmail,
@@ -47,6 +52,7 @@ const createFactureAchat = async (req, res) => {
       discountType,
       discountValue,
       paymentType,
+      chequeNumber,
       preparedById,
 
       tvaRate,
@@ -67,11 +73,13 @@ const createFactureAchat = async (req, res) => {
     // Validate required fields
     if (!fornisseurId) {
       console.log("❌ Validation failed: Supplier is required");
+      await transaction.rollback();
       return res.status(400).json({ message: "Le fournisseur est requis" });
     }
 
     if (!supplierName || supplierName.trim() === "") {
       console.log("❌ Validation failed: Supplier name is required");
+      await transaction.rollback();
       return res
         .status(400)
         .json({ message: "Le nom du fournisseur est requis" });
@@ -79,17 +87,53 @@ const createFactureAchat = async (req, res) => {
 
     if (!items || !Array.isArray(items) || items.length === 0) {
       console.log("❌ Validation failed: Items are required");
+      await transaction.rollback();
       return res
         .status(400)
         .json({ message: "La facture d'achat doit avoir au moins un article" });
     }
 
+    if (
+      paymentType === "cheque" &&
+      (typeof chequeNumber !== "string" || !chequeNumber.trim())
+    ) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque est requis pour un paiement par chèque",
+      });
+    }
+
+    if (paymentType === "cheque" && chequeNumber.trim().length > 100) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque ne peut pas dépasser 100 caractères",
+      });
+    }
+
+    if (
+      requestedInvoiceNumber != null &&
+      typeof requestedInvoiceNumber !== "string"
+    ) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de facture doit être une chaîne de caractères",
+      });
+    }
+
+    const customInvoiceNumber = requestedInvoiceNumber?.trim();
+    if (customInvoiceNumber && customInvoiceNumber.length > 50) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de facture ne peut pas dépasser 50 caractères",
+      });
+    }
+
     console.log("✅ All validations passed");
 
-    // Generate invoice number
-    console.log("🔢 Generating purchase invoice number...");
-    const invoiceNumber = await generatePurchaseInvoiceNumber();
-    console.log("📋 Generated invoice number:", invoiceNumber);
+    // Use the provided number, or generate one when the field is empty.
+    const invoiceNumber =
+      customInvoiceNumber || (await generatePurchaseInvoiceNumber());
+    console.log("📋 Purchase invoice number:", invoiceNumber);
 
     // Prepare items for FactureAchatProduit (no v1, v2 fields)
     console.log("🧮 Preparing items...");
@@ -163,6 +207,8 @@ const createFactureAchat = async (req, res) => {
       discountType: discountType || "fixed",
       discountValue: discountValue || 0,
       paymentType: paymentType || "non_paye",
+      chequeNumber:
+        paymentType === "cheque" ? chequeNumber.trim() : null,
       tvaRate: calculatedTvaRate,
       tvaAmount: calculatedTvaAmount,
       includeTvaInPrice:
@@ -412,6 +458,7 @@ const updateFactureAchat = async (req, res) => {
       discountType,
       discountValue,
       paymentType,
+      chequeNumber,
       tvaRate,
       tvaAmount,
       includeTvaInPrice,
@@ -428,6 +475,30 @@ const updateFactureAchat = async (req, res) => {
       items,
       lignes,
     } = req.body;
+
+    const updatedPaymentType = paymentType || factureAchat.paymentType;
+    const updatedChequeNumber =
+      chequeNumber !== undefined ? chequeNumber : factureAchat.chequeNumber;
+
+    if (
+      updatedPaymentType === "cheque" &&
+      (typeof updatedChequeNumber !== "string" || !updatedChequeNumber.trim())
+    ) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque est requis pour un paiement par chèque",
+      });
+    }
+
+    if (
+      updatedPaymentType === "cheque" &&
+      updatedChequeNumber.trim().length > 100
+    ) {
+      await transaction.rollback();
+      return res.status(400).json({
+        message: "Le numéro de chèque ne peut pas dépasser 100 caractères",
+      });
+    }
 
     // Calculate totals
     const itemsToProcess =
@@ -495,7 +566,9 @@ const updateFactureAchat = async (req, res) => {
         discountValue !== undefined
           ? discountValue
           : factureAchat.discountValue,
-      paymentType: paymentType || factureAchat.paymentType,
+      paymentType: updatedPaymentType,
+      chequeNumber:
+        updatedPaymentType === "cheque" ? updatedChequeNumber.trim() : null,
       tvaRate: calculatedTvaRate,
       tvaAmount: calculatedTvaAmount,
       includeTvaInPrice:

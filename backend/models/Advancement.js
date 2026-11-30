@@ -24,7 +24,7 @@ Advancement.init(
       defaultValue: DataTypes.NOW,
     },
     paymentMethod: {
-      type: DataTypes.ENUM("espece", "cheque", "virement", "carte"),
+      type: DataTypes.ENUM("espece", "cheque", "virement", "carte", "effet"),
       allowNull: false,
       defaultValue: "espece",
     },
